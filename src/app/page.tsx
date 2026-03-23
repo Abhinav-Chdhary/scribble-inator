@@ -104,7 +104,7 @@ export default function Home() {
 
   return (
     <div className="relative h-screen w-screen">
-      <canvas ref={canvasRef} className="block cursor-crosshair" />
+      <canvas ref={canvasRef} className="block h-screen w-screen cursor-crosshair bg-black" />
 
       {/* Toolbar */}
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-10">
