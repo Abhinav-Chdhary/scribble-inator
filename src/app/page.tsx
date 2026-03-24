@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useCallback } from "react";
+import { getSocket, StrokeSegment } from "@/lib/socket";
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -19,6 +20,20 @@ export default function Home() {
     return { x: (e as MouseEvent).clientX - rect.left, y: (e as MouseEvent).clientY - rect.top };
   };
 
+  // Draw a line segment on the canvas (used for both local and remote strokes)
+  const drawSegment = useCallback((x1: number, y1: number, x2: number, y2: number, color: string, width: number) => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }, []);
+
   const startDrawing = useCallback((e: MouseEvent | TouchEvent) => {
     e.preventDefault();
     isDrawing.current = true;
@@ -27,23 +42,23 @@ export default function Home() {
 
   const draw = useCallback(
     (e: MouseEvent | TouchEvent) => {
-      if (!isDrawing.current) return;
+      if (!isDrawing.current || !lastPos.current) return;
       e.preventDefault();
-      const ctx = canvasRef.current?.getContext("2d");
-      if (!ctx || !lastPos.current) return;
 
       const pos = getPos(e);
-      ctx.beginPath();
-      ctx.moveTo(lastPos.current.x, lastPos.current.y);
-      ctx.lineTo(pos.x, pos.y);
-      ctx.strokeStyle = brushColor;
-      ctx.lineWidth = brushSize;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.stroke();
+      const { x: x1, y: y1 } = lastPos.current;
+      const { x: x2, y: y2 } = pos;
+
+      // Draw locally
+      drawSegment(x1, y1, x2, y2, brushColor, brushSize);
+
+      // Emit to other clients
+      const segment: StrokeSegment = { x1, y1, x2, y2, c: brushColor, w: brushSize };
+      getSocket().emit("stroke", segment);
+
       lastPos.current = pos;
     },
-    [brushColor, brushSize]
+    [brushColor, brushSize, drawSegment]
   );
 
   const stopDrawing = useCallback(() => {
@@ -58,6 +73,7 @@ export default function Home() {
     if (!ctx) return;
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    getSocket().emit("clear");
   };
 
   useEffect(() => {
@@ -89,6 +105,21 @@ export default function Home() {
     canvas.addEventListener("touchend", stopDrawing);
     canvas.addEventListener("touchcancel", stopDrawing);
 
+    // Socket.IO — listen for remote strokes
+    const socket = getSocket();
+
+    socket.on("stroke", (seg: StrokeSegment) => {
+      drawSegment(seg.x1, seg.y1, seg.x2, seg.y2, seg.c, seg.w);
+    });
+
+    socket.on("clear", () => {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    });
+
     return () => {
       window.removeEventListener("resize", resize);
       canvas.removeEventListener("mousedown", startDrawing);
@@ -99,8 +130,10 @@ export default function Home() {
       canvas.removeEventListener("touchmove", draw);
       canvas.removeEventListener("touchend", stopDrawing);
       canvas.removeEventListener("touchcancel", stopDrawing);
+      socket.off("stroke");
+      socket.off("clear");
     };
-  }, [startDrawing, draw, stopDrawing]);
+  }, [startDrawing, draw, stopDrawing, drawSegment]);
 
   return (
     <div className="relative h-screen w-screen">
